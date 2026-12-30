@@ -21,7 +21,7 @@ h1 { font-size: 1.15rem; color: var(--accent); }
 h2 { font-size: 1.6rem; margin-bottom: 1rem; }
 h3 { font-size: 1.05rem; }
 .top, main { max-width: 680px; margin: 0 auto; padding: 1rem; }
-nav { display: flex; gap: 1.25rem; margin-top: .5rem; border-bottom: 1px solid var(--line); }
+nav { display: flex; gap: clamp(.6rem, 3vw, 1.25rem); margin-top: .5rem; border-bottom: 1px solid var(--line); }
 nav button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: .5rem 0; color: var(--muted); white-space: nowrap; }
 nav button[aria-current] { color: var(--ink); border-color: var(--accent); font-weight: 600; }
 
@@ -90,7 +90,14 @@ legend { font-weight: 600; padding: 0; margin-bottom: .5rem; }
 #report th { font-size: .84rem; color: #565065; }
 #report .log-table { min-width: 34rem; }
 #report .notes { white-space: pre-wrap; overflow-wrap: anywhere; }
-.backup { border-top: 1px solid var(--line); padding-top: 1.25rem; }
+.files { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1.25rem; }
+.files p { margin: .4rem 0 .8rem; }
+.file-option { margin-top: 1rem; }
+.file-option .hint { margin: .35rem 0 0; }
+#import-result { font-weight: 600; margin: 1rem 0 0; }
+#import-result.error { font-weight: 400; }
+
+@media (max-width: 420px) { nav button { font-size: clamp(.78rem, 4vw, .95rem); } }
 
 #toast { position: fixed; left: 50%; bottom: calc(1rem + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem); display: flex; align-items: center; gap: 1rem; background: var(--ink); color: var(--bg); border-radius: 12px; padding: .7rem 1.1rem; }
 #toast button { background: none; border: 0; padding: 0 .3rem; text-decoration: underline; font-weight: 600; }

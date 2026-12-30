@@ -423,13 +423,25 @@ function buildCsv(entries) {
   const rows = entries.map(e => {
     const w = e.weather;
     const [date, time] = toInput(e.at).split('T');
-    return [date, time, e.symptoms.map(symptomText).join('; '), e.notes,
+    // Semicolons separate symptoms, so one inside a name becomes a comma.
+    return [date, time, e.symptoms.map(s => symptomText(s).replace(/;/g, ',')).join('; '), e.notes,
       ...(w ? [Number(inHg(w.pressure)), Number(inHg(w.pressureChange)), w.temp, Number(w.tempChange.toFixed(1)), w.humidity, w.sky, w.place] : Array(7).fill(''))];
   });
   return '\ufeff' + [head, ...rows].map(r => r.map(cell).join(',')).join('\r\n');
 }
 
-function download(name, text, type) {
+async function download(name, text, type) {
+  // On phones the share sheet can save the file or send it, and it works from the Home Screen app.
+  if (matchMedia('(pointer: coarse)').matches) {
+    const files = [new File([text], name, { type })];
+    if (navigator.canShare?.({ files })) {
+      try {
+        return await navigator.share({ files });
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name;
@@ -441,9 +453,22 @@ const today = () => toInput(Date.now()).slice(0, 10);
 $('range').addEventListener('change', renderReport);
 $('patient').addEventListener('input', () => { data.patient = $('patient').value; persist(); renderReport(); });
 $('print').addEventListener('click', () => window.print());
-$('csv').addEventListener('click', () => download(`symptom-log-${today()}.csv`, buildCsv(inRange()), 'text/csv'));
+const downloadCsv = entries => download(`symptom-log-${today()}.csv`, buildCsv(entries), 'text/csv');
+$('csv').addEventListener('click', () => downloadCsv(inRange()));
+
+// ---------- Import and export ----------
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function renderFiles() {
+  const n = data.entries.length;
+  $('export-count').textContent = n ? `${count(n, 'entry', 'entries')} to export.` : 'Nothing to export yet. Log or import an entry first.';
+  $('backup').disabled = $('csv-all').disabled = !n;
+}
+
 $('backup').addEventListener('click', () => download(`neurotrack-backup-${today()}.json`, JSON.stringify(data, null, 2), 'application/json'));
-$('restore').addEventListener('click', () => $('restore-file').click());
+$('csv-all').addEventListener('click', () => downloadCsv(sorted()));
+$('import').addEventListener('click', () => $('import-file').click());
 
 // Rebuild each entry field by field so a damaged file can't break the app.
 function cleanEntry(e) {
@@ -458,32 +483,160 @@ function cleanEntry(e) {
 }
 const cleanPlace = p => p && Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lon)) ? { name: String(p.name), lat: String(p.lat), lon: String(p.lon) } : null;
 
-function restoreBackup(text) {
-  const file = JSON.parse(text);
-  if (!Array.isArray(file?.entries)) throw new Error('Not a backup');
-  const have = new Set(data.entries.map(e => e.id));
-  const added = file.entries.map(cleanEntry).filter(e => e && !have.has(e.id) && have.add(e.id));
-  const customIds = new Set(data.custom.map(c => c.id));
-  const custom = (Array.isArray(file.custom) ? file.custom : []).filter(c => c && typeof c.id === 'string' && typeof c.name === 'string' && !customIds.has(c.id));
-  const old = data;
-  data = {
-    entries: [...old.entries, ...added], custom: [...old.custom, ...custom.map(({ id, name }) => ({ id, name }))],
-    place: old.place || cleanPlace(file.place), patient: old.patient || String(file.patient ?? ''),
+// Problems worth explaining to the person, as opposed to bugs.
+class ImportError extends Error {}
+
+function readBackup(text) {
+  let file;
+  try { file = JSON.parse(text); } catch { /* reported below */ }
+  if (!Array.isArray(file?.entries)) throw new ImportError("That file isn't a Neurotrack backup.");
+  const entries = file.entries.map(cleanEntry);
+  return {
+    entries: entries.filter(Boolean), unread: entries.filter(e => !e).length,
+    custom: (Array.isArray(file.custom) ? file.custom : [])
+      .filter(c => c && typeof c.id === 'string' && typeof c.name === 'string').map(({ id, name }) => ({ id, name })),
+    place: cleanPlace(file.place), patient: String(file.patient ?? ''),
   };
-  if (!persist()) { data = old; throw new Error('Not saved'); }
-  return added.length;
 }
 
-$('restore-file').addEventListener('change', async e => {
+function parseCsv(text) {
+  text = text.replace(/^\ufeff/, '');
+  // Some spreadsheet apps save with semicolons or tabs instead of commas.
+  const separator = /^"?Date"?([,;\t])/i.exec(text)?.[1] || ',';
+  const rows = [];
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += c; i++; }
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === separator) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      rows.push([...row, cell]);
+      row = []; cell = '';
+    } else cell += c;
+  }
+  rows.push([...row, cell]);
+  return rows.filter(r => r.some(v => v.trim()));
+}
+
+// Reads our own 2026-12-29 and 17:05, and the 12/29/26 and 5:05 PM that Excel turns them into.
+function parseWhen(date, time) {
+  let y, mo, d;
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(date);
+  if (m) [, y, mo, d] = m.map(Number);
+  else if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/.exec(date))) [, mo, d, y] = m.map(Number);
+  else return NaN;
+  if (y < 100) y += 2000;
+  const t = /^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?$/i.exec(time);
+  if (!t) return NaN;
+  let h = Number(t[1]);
+  if (t[3] ? h < 1 || h > 12 : h > 23) return NaN;
+  if (t[3]) h = h % 12 + (t[3].toLowerCase() === 'pm' ? 12 : 0);
+  const when = new Date(y, mo - 1, d, h, Number(t[2]));
+  return when.getMonth() === mo - 1 && when.getDate() === d && Number(t[2]) < 60 ? when.getTime() : NaN;
+}
+
+function readCsv(text) {
+  const [head = [], ...rows] = parseCsv(text);
+  const columns = head.map(h => h.trim().toLowerCase());
+  if (!['date', 'time', 'symptoms', 'notes'].every(c => columns.includes(c))) {
+    throw new ImportError("That spreadsheet isn't from Neurotrack. It needs Date, Time, Symptoms and Notes columns.");
+  }
+  const key = name => name.replace(/;/g, ',').trim().toLowerCase();
+  const known = new Map([...GROUPS.flatMap(([, list]) => list.map(([id, name]) => ({ id, name }))), ...data.custom].map(s => [key(s.name), s]));
+  const custom = [];
+  const readSymptom = label => {
+    let symptom = known.get(key(label));
+    if (symptom) return { ...symptom, side: null };
+    const m = /^(.*): (left|right|both)$/i.exec(label);
+    symptom = m && known.get(key(m[1]));
+    if (symptom && SIDED.has(symptom.id)) return { ...symptom, side: SIDES.find(s => s.toLowerCase() === m[2].toLowerCase()) };
+    symptom = { id: `custom-${newId()}`, name: label };
+    known.set(key(label), symptom);
+    custom.push(symptom);
+    return { ...symptom, side: null };
+  };
+
+  const entries = [];
+  let unread = 0;
+  for (const row of rows) {
+    // Undo the apostrophe that buildCsv puts before formula-like text.
+    const get = name => (row[columns.indexOf(name)] ?? '').trim().replace(/^'(?=[=+\-@\t\r])/, '');
+    const at = parseWhen(get('date'), get('time'));
+    const labels = get('symptoms').split(';').map(s => s.trim()).filter(Boolean);
+    const notes = get('notes');
+    if (!at || (!labels.length && !notes)) { unread++; continue; }
+    const symptoms = [...new Map(labels.map(readSymptom).map(s => [s.id, s])).values()];
+    const readings = ['pressure (inhg)', '24 h pressure change (inhg)', 'temperature (f)', '24 h temperature change (f)', 'humidity (%)'].map(get);
+    const [pressure, pressureChange, temp, tempChange, humidity] = readings.map(Number);
+    const weather = readings.every(v => v !== '' && Number.isFinite(Number(v)))
+      ? { pressure: pressure / 0.02953, pressureChange: pressureChange / 0.02953, temp, tempChange, humidity, sky: get('conditions') || 'Unknown', place: get('location') } : null;
+    entries.push({ id: newId(), at, symptoms, notes, place: null, weather });
+  }
+  return { entries, unread, custom, place: null, patient: '' };
+}
+
+// Spreadsheets carry no ids, so entries also match on minute, symptoms and notes.
+const signature = e => JSON.stringify([
+  toInput(e.at), e.symptoms.map(s => symptomText(s).replace(/;/g, ',').trim().toLowerCase()).sort(), e.notes.replace(/\r\n?/g, '\n').trim(),
+]);
+
+function importFile(text, isCsv) {
+  const file = isCsv ? readCsv(text) : readBackup(text);
+  const ids = new Set(data.entries.map(e => e.id));
+  const signatures = new Set(data.entries.map(signature));
+  const added = file.entries.filter(e => !ids.has(e.id) && !signatures.has(signature(e)) && ids.add(e.id));
+  const customIds = new Set(data.custom.map(c => c.id));
+  // From a spreadsheet, list only symptoms that a newly added entry uses.
+  const used = new Set(added.flatMap(e => e.symptoms.map(s => s.id)));
+  const custom = file.custom.filter(c => !customIds.has(c.id) && (!isCsv || used.has(c.id)) && customIds.add(c.id));
+  const old = data;
+  data = {
+    entries: [...old.entries, ...added], custom: [...old.custom, ...custom],
+    place: old.place || file.place, patient: old.patient || file.patient,
+  };
+  if (!persist()) {
+    data = old;
+    throw new ImportError("This browser wouldn't save the imported entries. Private browsing or full storage can cause this.");
+  }
+  return { added, custom, skipped: file.entries.length - added.length, unread: file.unread };
+}
+
+function showImportResult(message, failed) {
+  $('import-result').textContent = message;
+  $('import-result').classList.toggle('error', Boolean(failed));
+}
+
+$('import-file').addEventListener('change', async e => {
   const file = e.target.files[0];
   e.target.value = '';
   if (!file) return;
   try {
-    const n = restoreBackup(await file.text());
+    if (!/\.(json|csv)$/i.test(file.name)) throw new ImportError('Choose a .json or .csv file. To import from Excel or Numbers, save the sheet as CSV first.');
+    const { added, custom, skipped, unread } = importFile(await file.text(), /\.csv$/i.test(file.name));
     refresh();
-    toast(n ? `Restored ${n} ${n === 1 ? 'entry' : 'entries'}` : 'Everything in that backup is already here');
-  } catch {
-    toast("Couldn't restore that file. Choose a Neurotrack backup.");
+    showImportResult([
+      added.length ? `Imported ${count(added.length, 'entry', 'entries')}.` : 'No new entries to import.',
+      skipped && `Skipped ${skipped} already here.`,
+      unread && `${count(unread, 'entry', 'entries')} couldn't be read.`,
+    ].filter(Boolean).join(' '));
+    if (added.length) toast(`Imported ${count(added.length, 'entry', 'entries')}`, () => {
+      const entryIds = new Set(added.map(x => x.id));
+      const customIds = new Set(custom.map(x => x.id));
+      data.entries = data.entries.filter(x => !entryIds.has(x.id));
+      data.custom = data.custom.filter(x => !customIds.has(x.id));
+      if (entryIds.has(form.id)) resetForm();
+      persist();
+      refresh();
+      showImportResult('Import undone.');
+    });
+    fillMissingWeather();
+  } catch (err) {
+    showImportResult(err instanceof ImportError ? err.message : "Couldn't read that file. Nothing was changed.", true);
   }
 });
 
@@ -501,12 +654,13 @@ function toast(message, undo) {
 }
 
 function show(view) {
-  for (const name of ['entry', 'log', 'report']) $(`view-${name}`).hidden = name !== view;
+  for (const name of ['entry', 'log', 'report', 'files']) $(`view-${name}`).hidden = name !== view;
   for (const b of document.querySelectorAll('nav button')) {
     if (b.dataset.view === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
   if (view === 'log') renderLog();
   if (view === 'report') renderReport();
+  if (view === 'files') { renderFiles(); showImportResult(''); }
   window.scrollTo(0, 0);
 }
 document.querySelector('nav').addEventListener('click', e => { if (e.target.dataset.view) show(e.target.dataset.view); });
@@ -517,6 +671,7 @@ function refresh() {
   renderSymptoms();
   renderLog();
   renderReport();
+  renderFiles();
 }
 
 // Keep "now" current if the page was left open, unless a time was chosen.

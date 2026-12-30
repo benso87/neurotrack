@@ -22,6 +22,7 @@
     <button type="button" data-view="entry" aria-current="page">New entry</button>
     <button type="button" data-view="log">Log</button>
     <button type="button" data-view="report">For the doctor</button>
+    <button type="button" data-view="files">Import/export</button>
   </nav>
 </header>
 
@@ -98,15 +99,32 @@
       </div>
     </div>
     <article id="report"></article>
-    <div class="no-print backup">
-      <h3>Backup</h3>
-      <p>Entries live only in this browser, on this device. Clearing browser data erases them, so save a backup now and then. You can also use one to move entries to another device.</p>
-      <div class="row buttons">
-        <button type="button" id="backup">Download backup</button>
-        <button type="button" id="restore">Restore from backup</button>
-        <input type="file" id="restore-file" accept=".json,application/json" hidden>
+  </section>
+
+  <section id="view-files" hidden>
+    <h2>Import and export</h2>
+    <p>Entries live only in this browser, on this device. Clearing browser data erases them, so export a backup now and then.</p>
+
+    <section class="files" aria-labelledby="export-title">
+      <h3 id="export-title">Export</h3>
+      <p id="export-count"></p>
+      <div class="file-option">
+        <button type="button" class="primary" id="backup">Export backup</button>
+        <p class="hint">A .json file with everything in the app. Best for safekeeping or moving to another device.</p>
       </div>
-    </div>
+      <div class="file-option">
+        <button type="button" id="csv-all">Export spreadsheet</button>
+        <p class="hint">A .csv file with every entry. Opens in Excel, Numbers or Google Sheets.</p>
+      </div>
+    </section>
+
+    <section class="files" aria-labelledby="import-title">
+      <h3 id="import-title">Import</h3>
+      <p>Choose a backup (.json) or a spreadsheet (.csv) exported from Neurotrack. Imported entries are added to what's here. Nothing is replaced, and entries you already have are skipped.</p>
+      <button type="button" id="import">Choose a file to import</button>
+      <input type="file" id="import-file" accept=".json,.csv,application/json,text/csv" aria-label="File to import" hidden>
+      <p id="import-result" role="status"></p>
+    </section>
   </section>
 </main>
 
