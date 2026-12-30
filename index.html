@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- The page can only talk to the weather service; the browser blocks everything else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://api.open-meteo.com https://archive-api.open-meteo.com https://geocoding-api.open-meteo.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f3f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17151d" media="(prefers-color-scheme: dark)">
+<!-- Opens as its own app from an iPhone Home Screen, where Safari won't clear entries after a week unused. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Neurotrack</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>Neurotrack</h1>
+  <nav aria-label="Main">
+    <button type="button" data-view="entry" aria-current="page">New entry</button>
+    <button type="button" data-view="log">Log</button>
+    <button type="button" data-view="report">For the doctor</button>
+  </nav>
+</header>
+
+<main>
+  <section id="view-entry">
+    <form id="entry-form" novalidate>
+      <h2 id="entry-title">How are you feeling?</h2>
+
+      <label class="field" for="when">When
+        <input type="datetime-local" id="when" required>
+      </label>
+
+      <div id="symptoms"></div>
+
+      <div class="field">
+        <label for="custom">Something else</label>
+        <div class="row">
+          <input type="text" id="custom" maxlength="60" placeholder="Name a symptom" autocomplete="off">
+          <button type="button" id="add-custom">Add</button>
+        </div>
+      </div>
+
+      <label class="field" for="notes">Notes
+        <textarea id="notes" rows="4" placeholder="What were you doing? How long did it last? Did anything help?"></textarea>
+      </label>
+
+      <section class="weather" aria-labelledby="weather-title">
+        <h3 id="weather-title">Weather</h3>
+        <div id="weather" aria-live="polite"></div>
+        <div id="place-picker" hidden>
+          <label for="place">City or ZIP code</label>
+          <div class="row">
+            <input type="text" id="place" autocomplete="off">
+            <button type="button" id="find-place">Search</button>
+          </div>
+          <div id="place-results"></div>
+          <button type="button" class="link" id="use-gps">Use my current location</button>
+          <p class="hint">Only your approximate location (within several miles) and the date go to the weather service, Open-Meteo. Your symptoms and notes are never sent.</p>
+        </div>
+      </section>
+
+      <p id="form-error" class="error" role="alert"></p>
+      <div class="save">
+        <button type="submit" class="primary" id="save">Save entry</button>
+        <button type="button" id="cancel-edit" hidden>Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="view-log" hidden>
+    <h2>Log</h2>
+    <div id="log-list"></div>
+  </section>
+
+  <section id="view-report" hidden>
+    <div class="no-print">
+      <h2>For the doctor</h2>
+      <div class="controls">
+        <label for="range">Entries from
+          <select id="range">
+            <option value="30">Last 30 days</option>
+            <option value="90" selected>Last 90 days</option>
+            <option value="365">Last 12 months</option>
+            <option value="all">All time</option>
+          </select>
+        </label>
+        <label for="patient">Name on report (optional)
+          <input type="text" id="patient" autocomplete="off">
+        </label>
+      </div>
+      <div class="row buttons">
+        <button type="button" class="primary" id="print">Save as PDF or print</button>
+        <button type="button" id="csv">Download spreadsheet</button>
+      </div>
+    </div>
+    <article id="report"></article>
+    <div class="no-print backup">
+      <h3>Backup</h3>
+      <p>Entries live only in this browser, on this device. Clearing browser data erases them, so save a backup now and then. You can also use one to move entries to another device.</p>
+      <div class="row buttons">
+        <button type="button" id="backup">Download backup</button>
+        <button type="button" id="restore">Restore from backup</button>
+        <input type="file" id="restore-file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" role="status" hidden><span></span><button type="button" hidden>Undo</button></div>
+<script src="app.js"></script>
+</body>
+</html>
